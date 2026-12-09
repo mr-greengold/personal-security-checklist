@@ -1,0 +1,47 @@
+name: Sync fork with upstream
+
+on:
+  schedule:
+    # Every 4 hours, every day (UTC)
+    - cron: "5 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Sync upstream (rebase, no hard reset)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Attempting fast-forward sync..."
+          # Fast-forward only works if the fork has no commits of its own.
+          if gh repo sync ${{ github.repository }} -b master; then
+            echo "Fast-forward sync completed."
+            exit 0
+          fi
+          echo "Fast-forward failed (diverged fork?), rebasing fork commits on upstream..."
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" repo
+          cd repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/lissy93/personal-security-checklist.git
+          git fetch upstream master
+          git checkout master
+          # Rebase the fork's own commits on top of upstream:
+          # fork-only files (this workflow included) are preserved, not deleted.
+          if ! git rebase upstream/master; then
+            echo "::error::Rebase failed: conflict on a file changed by both the fork and upstream. Resolve manually."
+            exit 1
+          fi
+          git push origin master --force-with-lease
+          echo "Rebase sync completed."
